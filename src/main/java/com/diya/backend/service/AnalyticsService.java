@@ -1,0 +1,110 @@
+package com.diya.backend.service;
+
+import com.diya.backend.entity.*;
+import com.diya.backend.repository.*;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.TextStyle;
+import java.util.*;
+import java.util.stream.Collectors;
+
+@Service
+@RequiredArgsConstructor
+public class AnalyticsService {
+
+    private final WholesalerRepository wholesalerRepository;
+    private final RetailerRepository retailerRepository;
+    private final OrderRepository orderRepository;
+    private final PaymentRepository paymentRepository;
+
+    // ✅ Wholesaler dashboard summary
+    public Map<String, Object> getWholesalerSummary(String email) {
+        Wholesaler wholesaler = wholesalerRepository.findByUserEmail(email)
+                .orElseThrow(() -> new RuntimeException("Wholesaler not found"));
+
+        List<Order> orders = orderRepository.findAll().stream()
+                .filter(o -> o.getWholesaler().getId().equals(wholesaler.getId()))
+                .toList();
+
+        List<Payment> payments = paymentRepository.findAll().stream()
+                .filter(p -> p.getWholesaler().getId().equals(wholesaler.getId()))
+                .toList();
+
+        double totalSales = orders.stream().mapToDouble(Order::getTotalAmount).sum();
+        double totalReceived = payments.stream()
+                .filter(Payment::isVerifiedByWholesaler)
+                .mapToDouble(Payment::getAmount)
+                .sum();
+        long pendingOrders = orders.stream()
+                .filter(o -> o.getStatus() == Order.Status.PENDING)
+                .count();
+        long deliveredOrders = orders.stream()
+                .filter(o -> o.getStatus() == Order.Status.DELIVERED)
+                .count();
+
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("wholesalerName", wholesaler.getBusinessName());
+        summary.put("totalOrders", orders.size());
+        summary.put("totalSales", totalSales);
+        summary.put("totalReceived", totalReceived);
+        summary.put("outstandingAmount", totalSales - totalReceived);
+        summary.put("pendingOrders", pendingOrders);
+        summary.put("deliveredOrders", deliveredOrders);
+        summary.put("activeRetailers", retailerRepository.count());
+        return summary;
+    }
+
+    // ✅ Retailer dashboard summary
+    public Map<String, Object> getRetailerSummary(String email) {
+        Retailer retailer = retailerRepository.findByUserEmail(email)
+                .orElseThrow(() -> new RuntimeException("Retailer not found"));
+
+        List<Order> orders = orderRepository.findAll().stream()
+                .filter(o -> o.getRetailer().getId().equals(retailer.getId()))
+                .toList();
+
+        List<Payment> payments = paymentRepository.findAll().stream()
+                .filter(p -> p.getRetailer().getId().equals(retailer.getId()))
+                .toList();
+
+        double totalSpent = orders.stream().mapToDouble(Order::getTotalAmount).sum();
+        double totalPaid = payments.stream()
+                .filter(Payment::isVerifiedByWholesaler)
+                .mapToDouble(Payment::getAmount)
+                .sum();
+
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("retailerName", retailer.getShopName());
+        summary.put("totalOrders", orders.size());
+        summary.put("totalSpent", totalSpent);
+        summary.put("totalPaid", totalPaid);
+        summary.put("outstandingDue", totalSpent - totalPaid);
+        return summary;
+    }
+
+    // ✅ Monthly sales for charting (Wholesaler)
+    public Map<String, Object> getMonthlySales(String email) {
+        Wholesaler wholesaler = wholesalerRepository.findByUserEmail(email)
+                .orElseThrow(() -> new RuntimeException("Wholesaler not found"));
+
+        List<Order> orders = orderRepository.findAll().stream()
+                .filter(o -> o.getWholesaler().getId().equals(wholesaler.getId()))
+                .toList();
+
+        Map<String, Double> monthlyTotals = orders.stream()
+                .collect(Collectors.groupingBy(
+                        o -> o.getPlacedAt()
+                                .atZone(ZoneId.systemDefault())
+                                .getMonth()
+                                .getDisplayName(TextStyle.SHORT, Locale.ENGLISH),
+                        Collectors.summingDouble(Order::getTotalAmount)));
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("wholesaler", wholesaler.getBusinessName());
+        result.put("monthlySales", monthlyTotals);
+        return result;
+    }
+}
